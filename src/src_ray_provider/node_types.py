@@ -147,6 +147,7 @@ def _node_catalog_flavour(
     head_node_type: str,
     flavours_by_item: Mapping[str, list[dict[str, str]]],
     head_catalog_item_name: str,
+    worker_catalog_item_name: str
 ) -> tuple[str, str] | None:
     """Resolve a node's catalog/flavour identity, including CPU/GPU selectors."""
     node_config = config.get("node_config", {})
@@ -155,7 +156,7 @@ def _node_catalog_flavour(
 
     catalog_name = node_config.get(
         "catalog_item_name",
-        head_catalog_item_name if name == head_node_type else DEFAULT_WORKER_CATALOG_ITEM_NAME,
+        head_catalog_item_name if name == head_node_type else worker_catalog_item_name,
     )
     flavour_name = node_config.get("size_flavour_name")
     if (
@@ -197,6 +198,7 @@ def _merge_catalog_node_types(
     default_head_node_type: str,
     head_node_type: str | None,
     head_catalog_item_name: str,
+    worker_catalog_item_name: str,
 ) -> tuple[dict[str, Any], str]:
     """Merge user overrides, deduplicate SRC identities, and return the default head type.
 
@@ -211,7 +213,7 @@ def _merge_catalog_node_types(
     configured_pairs: dict[tuple[str, str], str] = {}
 
     for name, config in list(available.items()):
-        pair = _node_catalog_flavour(name, config, selected_head, flavours_by_item, head_catalog_item_name)
+        pair = _node_catalog_flavour(name, config, selected_head, flavours_by_item, head_catalog_item_name, worker_catalog_item_name)
         if pair is None:
             continue
 

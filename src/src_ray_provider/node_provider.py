@@ -175,7 +175,8 @@ class ResearchCloudNodeProvider(NodeProvider):
         )
         available, default_head = _merge_catalog_node_types(
             generated, node_types, default_head, cluster_config.get("head_node_type"),
-            DEFAULT_HEAD_CATALOG_ITEM_NAME,
+            cluster_config["provider"].get("default_head_catalog_item_name", DEFAULT_HEAD_CATALOG_ITEM_NAME),
+            cluster_config["provider"].get("default_worker_catalog_item_name", DEFAULT_WORKER_CATALOG_ITEM_NAME)
         )
         for name, config in available.items():
             if not isinstance(config, Mapping):
