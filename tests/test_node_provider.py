@@ -2354,7 +2354,7 @@ class TestResumePausedWorkspaces:
             provider.create_node({}, _reuse_tags("head"), 1)
         client.workspaces.create.assert_not_awaited()
 
-    def test_pause_is_used_for_termination_and_tags_are_discarded(self):
+    def test_already_paused_workspace_is_not_paused_again_and_tags_are_discarded(self):
         provider = _provider(resume_paused_workspaces=True)
         client = _FakeClient(
             co={"id": "co-1"}, workspaces=[], get_by_id={"worker-1": _worker_workspace("worker-1", "paused")}
@@ -2362,9 +2362,43 @@ class TestResumePausedWorkspaces:
         provider._node_tag_cache.update("worker-1", {"old": "tag"})
         with _patched_from_env(client):
             provider.terminate_node("worker-1")
-        client.workspaces.pause.assert_awaited_once_with("worker-1")
+        client.workspaces.pause.assert_not_awaited()
         client.workspaces.delete.assert_not_awaited()
         assert provider._node_tag_cache.get("worker-1") == {}
+
+    @pytest.mark.parametrize("status", ["paused", "failed"])
+    def test_pause_api_error_is_ignored_when_workspace_is_already_inactive(self, status):
+        provider = _provider(resume_paused_workspaces=True)
+        client = _FakeClient(co={"id": "co-1"}, workspaces=[])
+        client.workspaces.get = AsyncMock(side_effect=[
+            _worker_workspace("worker-1", "resuming"),
+            _worker_workspace("worker-1", status),
+        ])
+        client.workspaces.pause.side_effect = ApiError(400, "pause", {"detail": "invalid state"})
+
+        with _patched_from_env(client):
+            provider.terminate_node("worker-1")
+
+        client.workspaces.pause.assert_awaited_once_with("worker-1")
+        if status == "failed":
+            client.workspaces.delete.assert_awaited_once_with("worker-1")
+        else:
+            client.workspaces.delete.assert_not_awaited()
+
+    def test_pause_api_error_is_raised_when_workspace_is_still_active(self):
+        provider = _provider(resume_paused_workspaces=True)
+        client = _FakeClient(co={"id": "co-1"}, workspaces=[])
+        client.workspaces.get = AsyncMock(side_effect=[
+            _worker_workspace("worker-1", "running"),
+            _worker_workspace("worker-1", "running"),
+        ])
+        pause_error = ApiError(400, "pause", {"detail": "invalid state"})
+        client.workspaces.pause.side_effect = pause_error
+
+        with _patched_from_env(client), pytest.raises(ApiError) as exc_info:
+            provider.terminate_node("worker-1")
+
+        assert exc_info.value is pause_error
 
     def test_waits_until_pause_is_complete(self):
         provider = _provider(resume_paused_workspaces=True)

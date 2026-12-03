@@ -1084,11 +1084,27 @@ class ResearchCloudNodeProvider(NodeProvider):
                     try:
                         if self.resume_paused_workspaces:
                             workspace = await client.workspaces.get(node_id)
-                            if self._workspace_status(workspace) == "failed":
+                            status = self._workspace_status(workspace)
+                            if status == "failed":
                                 await client.workspaces.delete(node_id)
+                            elif status == "paused":
+                                logger.info("SRC workspace %r was already paused during termination", node_id)
                             else:
-                                await client.workspaces.pause(node_id)
-                                await self._wait_for_workspace_status(client, node_id, "paused")
+                                try:
+                                    await client.workspaces.pause(node_id)
+                                except ApiError:
+                                    workspace = await client.workspaces.get(node_id)
+                                    status = self._workspace_status(workspace)
+                                    if status == "paused":
+                                        logger.info(
+                                            "SRC workspace %r was already paused during termination", node_id
+                                        )
+                                    elif status == "failed":
+                                        await client.workspaces.delete(node_id)
+                                    else:
+                                        raise
+                                else:
+                                    await self._wait_for_workspace_status(client, node_id, "paused")
                         else:
                             await client.workspaces.delete(node_id)
                     except ApiError as exc:
