@@ -13,6 +13,8 @@ provider:
   # idle_timeout_minutes: 3 # After how many minutes of idleness a worker node should be terminated
   # resume_paused_workspaces: true # Attempt to resume or pause nodes instead of creating or deleting new ones
   # resume_min_ttl_seconds: 3600 # When using resume_paused_workspaces: only resume workspaces with more than 1 hours remaining
+  # default_worker_catalog_item_name: "Ray Worker" # Override the default name of the catalog item to use for worker nodes.
+  # default_head_catalog_item_name: "Ray Head" # Override the default name of the catalog item to use for the head node.
 
 # The auth block is used to configure SSH access to the cluster nodes.
 # You can leave it out to work with the defaults described below.
