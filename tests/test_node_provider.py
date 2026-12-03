@@ -1254,6 +1254,19 @@ class TestNonTerminatedNodes:
             assert provider.non_terminated_nodes({}) == ["ws-running"]
 
     @pytest.mark.parametrize("reuse", [False, True])
+    def test_discovery_deletes_failed_cluster_workspaces(self, reuse):
+        provider = _provider(resume_paused_workspaces=reuse)
+        failed = _worker_workspace("ws-failed", status="failed")
+        unrelated = _worker_workspace("other-failed", status="failed", name="other-cluster-worker")
+        fake_client = _FakeClient(co={"id": "co-1"}, workspaces=[failed, unrelated])
+
+        with _patched_from_env(fake_client):
+            assert provider.non_terminated_nodes({}) == []
+
+        fake_client.workspaces.delete.assert_awaited_once_with("ws-failed")
+        fake_client.workspaces.pause.assert_not_awaited()
+
+    @pytest.mark.parametrize("reuse", [False, True])
     def test_refresh_tracks_manually_paused_and_resumed_worker(self, reuse):
         provider = _provider(resume_paused_workspaces=reuse)
         running = _worker_workspace("ws-worker")
@@ -2343,17 +2356,17 @@ class TestResumePausedWorkspaces:
             pytest.raises(TimeoutError, match="did not reach 'paused' state for 5 seconds"),
         ):
             provider.terminate_node("worker-1")
-        assert client.workspaces.get.await_count == 2
+        assert client.workspaces.get.await_count == 3
         assert provider._node_tag_cache.get("worker-1") == {"old": "tag"}
 
-    def test_pause_terminal_status_is_reported(self):
+    def test_failed_workspace_is_deleted_on_termination_even_when_reuse_enabled(self):
         provider = _provider(resume_paused_workspaces=True)
         client = _FakeClient(co={"id": "co-1"}, workspaces=[])
         client.workspaces.get = AsyncMock(return_value=_worker_workspace("worker-1", "failed"))
-        with _patched_from_env(client), pytest.raises(
-            RuntimeError, match="terminal status 'failed' while pausing"
-        ):
+        with _patched_from_env(client):
             provider.terminate_node("worker-1")
+        client.workspaces.delete.assert_awaited_once_with("worker-1")
+        client.workspaces.pause.assert_not_awaited()
 
     def test_resume_waits_for_pause_tag_cleanup(self):
         pausing_provider = _provider(resume_paused_workspaces=True)

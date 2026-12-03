@@ -923,7 +923,26 @@ class ResearchCloudNodeProvider(NodeProvider):
             # worker), so no single catalog_item_name can be used to filter
             # server-side; cluster membership is established by the workspace
             # name prefix or configured head ID via _belongs_to_cluster().
-            return await self._list_cluster_workspaces(client)
+            workspaces = await self._list_cluster_workspaces(client)
+            failed_workspaces = [
+                workspace
+                for workspace in workspaces
+                if self._workspace_status(workspace) == "failed" and self._belongs_to_cluster(workspace)
+            ]
+            for workspace in failed_workspaces:
+                workspace_id = self._workspace_id(workspace)
+                try:
+                    await client.workspaces.delete(workspace_id)
+                except ApiError as exc:
+                    if exc.status_code != HTTP_NOT_FOUND:
+                        raise
+                    logger.info("Failed SRC workspace %r was already absent during cleanup", workspace_id)
+                else:
+                    logger.info("Deleted failed SRC workspace %r during discovery", workspace_id)
+            failed_workspace_ids = {self._workspace_id(workspace) for workspace in failed_workspaces}
+            return [
+                workspace for workspace in workspaces if self._workspace_id(workspace) not in failed_workspace_ids
+            ]
 
     async def _get_workspace(self, workspace_id: str) -> dict[str, Any]:
         async with ResearchCloudClient.from_env() as client:
@@ -1052,8 +1071,12 @@ class ResearchCloudNodeProvider(NodeProvider):
                 with lock:
                     try:
                         if self.resume_paused_workspaces:
-                            await client.workspaces.pause(node_id)
-                            await self._wait_for_workspace_status(client, node_id, "paused")
+                            workspace = await client.workspaces.get(node_id)
+                            if self._workspace_status(workspace) == "failed":
+                                await client.workspaces.delete(node_id)
+                            else:
+                                await client.workspaces.pause(node_id)
+                                await self._wait_for_workspace_status(client, node_id, "paused")
                         else:
                             await client.workspaces.delete(node_id)
                     except ApiError as exc:
