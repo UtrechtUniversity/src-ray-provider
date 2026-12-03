@@ -118,6 +118,7 @@ from .node_types import (
     DEFAULT_OS_FLAVOUR_NAME,
     DEFAULT_WORKER_CATALOG_ITEM_NAME,
     _catalog_node_types,
+    _catalog_item_names,
     _merge_catalog_node_types,
     _provider_node_types,
     _resume_enabled,
@@ -170,13 +171,18 @@ class ResearchCloudNodeProvider(NodeProvider):
             }:
                 node_types.pop("ray.worker.default")
 
+        provider_config = cluster_config.get("provider", {})
+        head_catalog_item_name, worker_catalog_item_name = _catalog_item_names(provider_config)
         generated, default_head = asyncio.run(
-            _catalog_node_types(cluster_config.get("provider", {}), cluster_config.get("max_workers", 0))
+            _catalog_node_types(provider_config, cluster_config.get("max_workers", 0))
         )
         available, default_head = _merge_catalog_node_types(
-            generated, node_types, default_head, cluster_config.get("head_node_type"),
-            cluster_config["provider"].get("default_head_catalog_item_name", DEFAULT_HEAD_CATALOG_ITEM_NAME),
-            cluster_config["provider"].get("default_worker_catalog_item_name", DEFAULT_WORKER_CATALOG_ITEM_NAME)
+            generated,
+            node_types,
+            default_head,
+            cluster_config.get("head_node_type"),
+            head_catalog_item_name,
+            worker_catalog_item_name,
         )
         for name, config in available.items():
             if not isinstance(config, Mapping):
@@ -337,6 +343,12 @@ class ResearchCloudNodeProvider(NodeProvider):
             provider_config, "workspace_creation_timeout", DEFAULT_WORKSPACE_CREATION_TIMEOUT
         )
 
+        self.default_head_catalog_item_name = self._config_value(
+            provider_config, "default_head_catalog_item_name", default=DEFAULT_HEAD_CATALOG_ITEM_NAME
+        )
+        self.default_worker_catalog_item_name = self._config_value(
+            provider_config, "default_worker_catalog_item_name", default=DEFAULT_WORKER_CATALOG_ITEM_NAME
+        )
         self.head_node_type = self._config_value(provider_config, "head_node_type")
         self._node_type_configs, self._node_type_lookup = self._parse_node_types(provider_config)
         if self.head_node_type not in self._node_type_configs:
@@ -668,8 +680,8 @@ class ResearchCloudNodeProvider(NodeProvider):
 
     def _default_catalog_item_name(self, node_type: str) -> str:
         if node_type == self.head_node_type:
-            return DEFAULT_HEAD_CATALOG_ITEM_NAME
-        return DEFAULT_WORKER_CATALOG_ITEM_NAME
+            return self.default_head_catalog_item_name
+        return self.default_worker_catalog_item_name
 
     def _node_type_sizing_spec(self, node_type: str, node_type_config: Mapping[str, Any]) -> dict[str, Any]:
         """Extract and validate a node type's sizing spec: an exact

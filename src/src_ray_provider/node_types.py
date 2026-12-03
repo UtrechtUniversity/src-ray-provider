@@ -18,6 +18,19 @@ DEFAULT_OS_FLAVOUR_NAME = "Ubuntu 24.04"
 logger = logging.getLogger(__name__)
 
 
+def _catalog_item_names(provider_config: Mapping[str, Any]) -> tuple[str, str]:
+    names = []
+    for key, default in (
+        ("default_head_catalog_item_name", DEFAULT_HEAD_CATALOG_ITEM_NAME),
+        ("default_worker_catalog_item_name", DEFAULT_WORKER_CATALOG_ITEM_NAME),
+    ):
+        value = provider_config.get(key, default)
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"provider config {key!r} must be a non-empty string")
+        names.append(value.strip())
+    return names[0], names[1]
+
+
 def _resume_enabled(provider_config: Mapping[str, Any]) -> bool:
     reuse = provider_config.get("resume_paused_workspaces", False)
     if not isinstance(reuse, bool):
@@ -55,6 +68,7 @@ async def _catalog_node_types(
 
     cloud_name = provider_config.get("cloud_name", DEFAULT_CLOUD_NAME)
     os_flavour_name = provider_config.get("os_flavour_name", DEFAULT_OS_FLAVOUR_NAME)
+    head_catalog_item_name, worker_catalog_item_name =_catalog_item_names(provider_config)
     generated: dict[str, Any] = {}
     generated_head_types: list[tuple[int, str, str]] = []
 
@@ -69,8 +83,8 @@ async def _catalog_node_types(
             raise ValueError(f"ResearchCloud wallet {wallet_name!r} has no products available")
 
         for role, catalog_item_name in (
-            ("head", DEFAULT_HEAD_CATALOG_ITEM_NAME),
-            ("worker", DEFAULT_WORKER_CATALOG_ITEM_NAME),
+            ("head", head_catalog_item_name),
+            ("worker", worker_catalog_item_name),
         ):
             catalog_item = await client.resolve_catalog_item(catalog_item_name, co["id"], products)
             offering, _, _ = await client.resolve_offering_and_flavours(

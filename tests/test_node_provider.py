@@ -257,6 +257,19 @@ def test_catalog_item_name_defaults_by_role():
     assert provider._node_type_configs["worker"]["catalog_item_name"] == DEFAULT_WORKER_CATALOG_ITEM_NAME
 
 
+def test_catalog_item_name_provider_defaults_apply_to_node_types():
+    provider = ResearchCloudNodeProvider(
+        _provider_config(
+            default_head_catalog_item_name="Custom Head Catalog",
+            default_worker_catalog_item_name="Custom Worker Catalog",
+        ),
+        CLUSTER_NAME,
+    )
+
+    assert provider._node_type_configs["head"]["catalog_item_name"] == "Custom Head Catalog"
+    assert provider._node_type_configs["worker"]["catalog_item_name"] == "Custom Worker Catalog"
+
+
 @pytest.mark.parametrize(
     ("name", "resources"),
     [
@@ -286,6 +299,8 @@ class TestBootstrapConfig:
 
     @pytest.fixture(autouse=True)
     def mock_catalog_api(self, monkeypatch):
+        resolved_catalog_items = []
+
         class FakeClient:
             async def __aenter__(self):
                 return self
@@ -300,6 +315,7 @@ class TestBootstrapConfig:
                 return {"budgets": [{"products": ["product-id"]}]}
 
             async def resolve_catalog_item(self, catalog_item_name, co_id, products):
+                resolved_catalog_items.append(catalog_item_name)
                 return {"name": catalog_item_name}
 
             async def resolve_offering_and_flavours(
@@ -332,6 +348,7 @@ class TestBootstrapConfig:
             lambda: FakeClient(),
         )
         monkeypatch.setattr("src_ray_provider.node_provider.cli_logger.verbose", lambda *args, **kwargs: None)
+        yield resolved_catalog_items
 
     @pytest.mark.parametrize("config_path", ["cluster.yaml", "examples/cluster.yaml"])
     def test_ray_bootstrap_validates_example_config_before_provider_bootstrap(self, config_path):
@@ -347,6 +364,28 @@ class TestBootstrapConfig:
         assert "ray.head.default" not in result["available_node_types"]
         assert "ray.worker.default" not in result["available_node_types"]
         assert "_src_node_types_resolved" not in result["provider"]
+
+    def test_ray_bootstrap_uses_provider_default_catalog_item_names(self, mock_catalog_api):
+        config = yaml.safe_load((Path(__file__).parent.parent / "examples/cluster.yaml").read_text())
+        config["provider"]["default_head_catalog_item_name"] = "Custom Head Catalog"
+        config["provider"]["default_worker_catalog_item_name"] = "Custom Worker Catalog"
+
+        result = _bootstrap_config(config, no_config_cache=True)
+
+        assert mock_catalog_api == ["Custom Head Catalog", "Custom Worker Catalog"]
+        assert result["available_node_types"]["head"]["node_config"]["catalog_item_name"] == (
+            "Custom Head Catalog"
+        )
+        worker_type = "worker_4_core_16_gb"
+        assert result["available_node_types"][worker_type]["node_config"]["catalog_item_name"] == (
+            "Custom Worker Catalog"
+        )
+        assert result["provider"]["node_types"]["head"]["catalog_item_name"] == "Custom Head Catalog"
+        assert result["provider"]["node_types"][worker_type]["catalog_item_name"] == "Custom Worker Catalog"
+
+        provider = ResearchCloudNodeProvider(result["provider"], result["cluster_name"])
+        assert provider._workspace_creation_options("head")["catalog_item_name"] == "Custom Head Catalog"
+        assert provider._workspace_creation_options(worker_type)["catalog_item_name"] == "Custom Worker Catalog"
 
     @pytest.mark.parametrize("reuse", [False, True])
     def test_ray_bootstrap_starts_head_with_autoscaling_config(self, reuse):
