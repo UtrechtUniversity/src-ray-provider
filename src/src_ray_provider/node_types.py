@@ -38,7 +38,7 @@ def _resume_enabled(provider_config: Mapping[str, Any]) -> bool:
     return reuse
 
 def _size_flavour_resources(name: str) -> dict[str, int] | None:
-    """Translate known flavour resources without inventing unknown CPU counts."""
+    """Translate known flavour resources, defaulting unknown GPU CPU counts to one."""
     metadata = parse_size_flavour(name)
     cpu, gpu = metadata["cpu"], metadata["gpu"]
     if gpu is None:
@@ -51,6 +51,8 @@ def _size_flavour_resources(name: str) -> dict[str, int] | None:
         resources["CPU"] = cpu
     if gpu is not None and gpu > 0:
         resources["GPU"] = gpu
+        if "CPU" not in resources:
+            resources["CPU"] = 1
     return resources or None
 
 

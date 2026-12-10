@@ -190,7 +190,7 @@ class ResearchCloudNodeProvider(NodeProvider):
             resources = config.get("resources", {})
             if isinstance(resources, Mapping) and resources.get("GPU", 0) and "CPU" not in resources:
                 logger.warning(
-                    "Node type %r has an unknown CPU count; set available_node_types.%s.resources.CPU "
+                    "Node type %r has no CPU resource; set available_node_types.%s.resources.CPU "
                     "to enable scaling from zero for tasks requiring CPUs",
                     name,
                     name,

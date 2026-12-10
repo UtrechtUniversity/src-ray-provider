@@ -273,14 +273,14 @@ def test_catalog_item_name_provider_defaults_apply_to_node_types():
 @pytest.mark.parametrize(
     ("name", "resources"),
     [
-        ("A10 - 1 GPU", {"GPU": 1}),
-        ("A10 - 2 GPU", {"GPU": 2}),
-        ("A10 - 4 GPU", {"GPU": 4}),
-        ("RTX2080 - 1 GPU", {"GPU": 1}),
-        ("RTX2080 - 2 GPU", {"GPU": 2}),
-        ("RTX 6000 - 1 GPU", {"GPU": 1}),
-        ("RTX 6000 - 2 GPU", {"GPU": 2}),
-        ("Other accelerator - 3 gpu", {"GPU": 3}),
+        ("A10 - 1 GPU", {"CPU": 1, "GPU": 1}),
+        ("A10 - 2 GPU", {"CPU": 1, "GPU": 2}),
+        ("A10 - 4 GPU", {"CPU": 1, "GPU": 4}),
+        ("RTX2080 - 1 GPU", {"CPU": 1, "GPU": 1}),
+        ("RTX2080 - 2 GPU", {"CPU": 1, "GPU": 2}),
+        ("RTX 6000 - 1 GPU", {"CPU": 1, "GPU": 1}),
+        ("RTX 6000 - 2 GPU", {"CPU": 1, "GPU": 2}),
+        ("Other accelerator - 3 gpu", {"CPU": 1, "GPU": 3}),
         ("GPU 4 Core - 1x A100", {"CPU": 4, "GPU": 1}),
         ("4 Core - 16 GB", {"CPU": 4}),
         ("Unknown", None),
@@ -612,7 +612,7 @@ class TestBootstrapConfig:
         assert "head_1_core_8_gb_ram" not in result["available_node_types"]
         assert result["provider"]["head_node_type"] == "head"
 
-    def test_gpu_flavours_without_cpu_counts_can_be_overridden_for_autoscaling(self, caplog):
+    def test_gpu_flavours_without_cpu_counts_get_default_and_can_be_overridden(self, caplog):
         config = yaml.safe_load((Path(__file__).parent.parent / "examples/cluster.yaml").read_text())
         config["available_node_types"] = {
             "worker_a10_1_gpu": {"resources": {"CPU": 8}},
@@ -623,18 +623,18 @@ class TestBootstrapConfig:
 
         assert node_types["worker_a10_1_gpu"]["resources"] == {"CPU": 8, "GPU": 1}
         assert node_types["worker_a10_1_gpu"]["node_config"]["size_flavour_name"] == "A10 - 1 GPU"
-        assert node_types["worker_rtx_6000_2_gpu"]["resources"] == {"GPU": 2}
+        assert node_types["worker_rtx_6000_2_gpu"]["resources"] == {"CPU": 1, "GPU": 2}
         assert result["provider"]["node_types"]["worker_rtx_6000_2_gpu"]["size_flavour_name"] == (
             "RTX 6000 - 2 GPU"
         )
         warnings = [record.getMessage() for record in caplog.records if record.name == "src_ray_provider.node_provider"]
-        assert len(warnings) == 1
-        assert "worker_rtx_6000_2_gpu" in warnings[0]
-        assert "unknown CPU count" in warnings[0]
+        assert warnings == []
 
         scheduler = ResourceDemandScheduler(None, node_types, 4, result["head_node_type"], 1)
         assert scheduler.is_feasible({"CPU": 8, "GPU": 1})
-        assert not scheduler.is_feasible({"CPU": 1, "GPU": 2})
+        assert scheduler.is_feasible({"CPU": 0.1, "GPU": 1})
+        assert scheduler.is_feasible({"CPU": 0.1, "GPU": 2})
+        assert not scheduler.is_feasible({"CPU": 2, "GPU": 2})
 
     @pytest.mark.parametrize("reuse", [False, True])
     def test_no_cpu_only_head_flavours_fails(self, monkeypatch, reuse):
