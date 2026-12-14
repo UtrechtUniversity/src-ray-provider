@@ -109,11 +109,8 @@ available_node_types:
 ```
 
 When `ray_packages` is omitted for either a head or worker type, the provider
-passes an empty `packages` parameter if the selected catalog item accepts it,
-allowing that catalog item to use its own default. More generally, when the
-selected offering declares its accepted optional parameters, the provider
-submits only those parameters. The provider does not infer packages from the
-head node's environment.
+passes an empty `packages` parameter, allowing that catalog item to use its own
+default. The provider does not infer packages from the head node's environment.
 Use Ray runtime environments or setup commands for other packages or exact
 versions.
 
