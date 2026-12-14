@@ -1136,16 +1136,33 @@ class ResearchCloudNodeProvider(NodeProvider):
         address = resource_meta.get(field)
         return address if isinstance(address, str) else None
 
-    def internal_ip(self, node_id: str) -> str:
-        """Return the private address used for head-to-worker SSH."""
+    def _workspace_for_ip(self, node_id: str) -> dict[str, Any] | None:
         workspace = self._get_cached_or_fetch(node_id)
+        if workspace is None or self._workspace_status(workspace) == "running":
+            return workspace
+
+        # Ray's SSH runner polls this method while waiting for an IP. Refresh
+        # non-running workspaces so that wait can observe SRC reaching running
+        # even while Ray's autoscaler is blocked waiting for SSH setup.
+        workspace = self._fetch_workspace(node_id)
+        if workspace is None:
+            return None
+        self._workspace_id(workspace)
+        self._workspace_status(workspace)
+        with self._workspaces_lock:
+            self._workspaces[node_id] = workspace
+        return workspace if self._workspace_status(workspace) == "running" else None
+
+    def internal_ip(self, node_id: str) -> str | None:
+        """Return the private address only after the workspace is running."""
+        workspace = self._workspace_for_ip(node_id)
         if workspace is None:
             return None
         return self._workspace_ip(workspace, private=True)
 
-    def external_ip(self, node_id: str) -> str:
-        """Return the public address used by Ray's driver for initial SSH."""
-        workspace = self._get_cached_or_fetch(node_id)
+    def external_ip(self, node_id: str) -> str | None:
+        """Return the public address only after the workspace is running."""
+        workspace = self._workspace_for_ip(node_id)
         if workspace is None:
             return None
         return self._workspace_ip(workspace, private=False)

@@ -1324,10 +1324,11 @@ class TestNonTerminatedNodes:
                 assert provider.non_terminated_nodes({TAG_RAY_NODE_KIND: NODE_KIND_WORKER}) == [], status
                 assert provider.is_terminated("ws-worker"), status
                 assert not provider.is_running("ws-worker"), status
-                assert provider.internal_ip("ws-worker") == "10.0.0.11", status
+                assert provider.internal_ip("ws-worker") is None, status
             assert provider.non_terminated_nodes({}) == ["ws-worker"]
             assert not provider.is_terminated("ws-worker")
             assert not provider.is_running("ws-worker")
+            assert provider.internal_ip("ws-worker") is None
             assert provider.non_terminated_nodes({}) == ["ws-worker"]
             assert provider.is_running("ws-worker")
             assert provider.internal_ip("ws-worker") == "10.0.0.11"
@@ -1720,6 +1721,42 @@ class TestNodeTagCache:
 
 
 class TestNodeAddresses:
+    @pytest.mark.parametrize("status", ["creating", "resuming", "updating"])
+    def test_non_running_workspace_stays_discoverable_but_has_no_addresses(self, status):
+        provider = _provider()
+        workspace = _worker_workspace("ws-1", status=status)
+        workspace["resource_meta"].update({"ip": "145.38.195.241", "local_ip": "10.10.10.93"})
+        fake_client = _FakeClient(
+            co={"id": "co-1"},
+            workspaces=[workspace],
+            get_by_id={"ws-1": workspace},
+        )
+
+        with _patched_from_env(fake_client):
+            assert provider.non_terminated_nodes({}) == ["ws-1"]
+            assert provider.is_terminated("ws-1") is False
+            assert provider.external_ip("ws-1") is None
+            assert provider.internal_ip("ws-1") is None
+
+    def test_ip_poll_refreshes_workspace_until_it_is_running(self):
+        provider = _provider()
+        creating = _worker_workspace("ws-1", status="creating")
+        creating["resource_meta"].update({"ip": "145.38.195.241", "local_ip": "10.10.10.93"})
+        running = {**creating, "status": "running"}
+        fake_client = _FakeClient(
+            co={"id": "co-1"},
+            workspaces=[creating],
+            get_by_id={"ws-1": creating},
+        )
+
+        with _patched_from_env(fake_client):
+            assert provider.non_terminated_nodes({}) == ["ws-1"]
+            assert provider.internal_ip("ws-1") is None
+
+            fake_client.workspaces._get_by_id["ws-1"] = running
+            assert provider.internal_ip("ws-1") == "10.10.10.93"
+            assert provider.external_ip("ws-1") == "145.38.195.241"
+
     def test_returns_public_and_private_addresses_from_resource_metadata(self):
         provider = _provider()
         workspace = _worker_workspace("ws-1")
