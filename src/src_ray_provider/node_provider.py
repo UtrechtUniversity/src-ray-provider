@@ -618,13 +618,24 @@ class ResearchCloudNodeProvider(NodeProvider):
         configuration: str | None,
     ) -> tuple[str, dict[str, Any]] | None:
         workspace_name = self._workspace_name_for(node_type)
+        options = self._workspace_creation_options(node_type, head_address)
+        optional_parameters = options.pop("optional_parameters")
         plan = await client.workspaces.build_create_payload_from_names(
             co_name=self.co_name,
             wallet_name=self.wallet_name,
             workspace_name=workspace_name,
             description=_workspace_tags_description(tags, configuration),
-            **self._workspace_creation_options(node_type, head_address),
+            **options,
         )
+        offering_optional_parameters = plan.offering.get("optional_parameters")
+        if offering_optional_parameters is not None:
+            supported_keys = ResearchCloudClient.get_expected_optional_parameter_keys(plan.offering)
+            optional_parameters = {
+                key: value for key, value in optional_parameters.items() if key in supported_keys
+            }
+        plan.payload["meta"]["interactive_parameters"] = [
+            {"key": key, "value": value} for key, value in optional_parameters.items()
+        ]
         cli_logger.verbose(
             "Creating SRC workspace {} for Ray node type {}... with payload: {}",
             workspace_name,

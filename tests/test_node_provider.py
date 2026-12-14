@@ -1138,6 +1138,19 @@ class _FakeWorkspacesService:
         return self._get_by_id[workspace_id]
 
 
+def _fake_creation_plan(**kwargs):
+    return SimpleNamespace(
+        payload={
+            "name": kwargs["workspace_name"],
+            "description": kwargs.get("description", ""),
+            "meta": {"interactive_parameters": []},
+        },
+        offering={
+            "optional_parameters": dict.fromkeys((*EXPECTED_OPTIONAL_PARAMETERS, "head_node_address"), "")
+        },
+    )
+
+
 def _provider(**overrides) -> ResearchCloudNodeProvider:
     return ResearchCloudNodeProvider(_provider_config(**overrides), CLUSTER_NAME)
 
@@ -1668,11 +1681,7 @@ class TestNodeTagCache:
         fake_client = _FakeClient(
             co={"id": "co-1"}, workspaces=[created_workspace], get_by_id={"ws-1": created_workspace}
         )
-        fake_client.workspaces.build_create_payload_from_names.side_effect = (
-            lambda **kwargs: SimpleNamespace(
-                payload={"name": kwargs["workspace_name"], "description": kwargs["description"]}
-            )
-        )
+        fake_client.workspaces.build_create_payload_from_names.side_effect = _fake_creation_plan
 
         async def create_workspace(payload):
             created_workspace["description"] = payload["description"]
@@ -1758,11 +1767,7 @@ class TestCreateNode:
         discovery_provider = _provider() if separate_provider else provider
         workspaces = []
         fake_client = _FakeClient(co={"id": "co-1"}, workspaces=workspaces)
-        fake_client.workspaces.build_create_payload_from_names.side_effect = (
-            lambda **kwargs: SimpleNamespace(
-                payload={"name": kwargs["workspace_name"], "description": kwargs["description"]}
-            )
-        )
+        fake_client.workspaces.build_create_payload_from_names.side_effect = _fake_creation_plan
         workspace_visible = threading.Event()
         continue_submission = threading.Event()
         discovery_started = threading.Event()
@@ -1821,11 +1826,7 @@ class TestCreateNode:
         provider = _provider()
         workspaces = []
         fake_client = _FakeClient(co={"id": "co-1"}, workspaces=workspaces)
-        fake_client.workspaces.build_create_payload_from_names.side_effect = (
-            lambda **kwargs: SimpleNamespace(
-                payload={"name": kwargs["workspace_name"], "description": kwargs["description"]}
-            )
-        )
+        fake_client.workspaces.build_create_payload_from_names.side_effect = _fake_creation_plan
         creation_blocked = threading.Event()
         continue_creation = threading.Event()
 
@@ -1892,9 +1893,7 @@ class TestCreateNode:
         """
         provider = _provider()
         fake_client = _FakeClient(co={"id": "co-1"}, workspaces=[])
-        fake_client.workspaces.build_create_payload_from_names.side_effect = (
-            lambda **kwargs: SimpleNamespace(payload={"name": kwargs["workspace_name"]})
-        )
+        fake_client.workspaces.build_create_payload_from_names.side_effect = _fake_creation_plan
         fake_client.workspaces.create.side_effect = [
             {"id": "ws-1", "name": "node-1", "status": "running"},
         ]
@@ -1908,9 +1907,11 @@ class TestCreateNode:
             result = provider.create_node({}, tags, 1)
 
         assert result == {"ws-1": {"id": "ws-1", "name": "node-1", "status": "running"}}
-        assert fake_client.workspaces.build_create_payload_from_names.await_args.kwargs[
-            "optional_parameters"
-        ] == EXPECTED_OPTIONAL_PARAMETERS
+        assert "optional_parameters" not in fake_client.workspaces.build_create_payload_from_names.await_args.kwargs
+        assert dict(
+            (item["key"], item["value"])
+            for item in fake_client.workspaces.create.await_args.args[0]["meta"]["interactive_parameters"]
+        ) == EXPECTED_OPTIONAL_PARAMETERS
 
     @pytest.mark.parametrize(("node_type", "node_kind"), [("head", NODE_KIND_HEAD), ("worker", NODE_KIND_WORKER)])
     @pytest.mark.parametrize(("override", "expected"), [(None, ""), ("serve,tune", "serve,tune")])
@@ -1923,17 +1924,45 @@ class TestCreateNode:
             node_types[node_type]["ray_packages"] = override
         provider = _provider(node_types=node_types)
         client = _FakeClient(co={"id": "co-1"}, workspaces=[])
-        client.workspaces.build_create_payload_from_names.side_effect = (
-            lambda **kwargs: SimpleNamespace(payload={"name": kwargs["workspace_name"]})
-        )
+        client.workspaces.build_create_payload_from_names.side_effect = _fake_creation_plan
         client.workspaces.create.return_value = {"id": "ws-1", "name": "node-1", "status": "running"}
 
         with _patched_from_env(client):
             provider.create_node({}, {TAG_RAY_USER_NODE_TYPE: node_type, TAG_RAY_NODE_KIND: node_kind}, 1)
 
-        assert client.workspaces.build_create_payload_from_names.await_args.kwargs["optional_parameters"][
-            "packages"
-        ] == expected
+        parameters = client.workspaces.create.await_args.args[0]["meta"]["interactive_parameters"]
+        assert dict((item["key"], item["value"]) for item in parameters)["packages"] == expected
+
+    def test_only_submits_optional_parameters_supported_by_the_catalog_item(self):
+        provider = _provider()
+        client = _FakeClient(co={"id": "co-1"}, workspaces=[])
+        client.workspaces.build_create_payload_from_names.side_effect = lambda **kwargs: SimpleNamespace(
+            payload={"name": kwargs["workspace_name"], "meta": {"interactive_parameters": []}},
+            offering={"optional_parameters": [{"key": "public_key"}, {"name": "do_setup"}]},
+        )
+        client.workspaces.create.return_value = {"id": "ws-1", "name": "node-1", "status": "running"}
+
+        with _patched_from_env(client):
+            provider.create_node({}, {TAG_RAY_USER_NODE_TYPE: "worker", TAG_RAY_NODE_KIND: NODE_KIND_WORKER}, 1)
+
+        assert client.workspaces.create.await_args.args[0]["meta"]["interactive_parameters"] == [
+            {"key": "public_key", "value": PUBLIC_KEY},
+            {"key": "do_setup", "value": "false"},
+        ]
+
+    def test_submits_no_optional_parameters_when_catalog_item_accepts_none(self):
+        provider = _provider()
+        client = _FakeClient(co={"id": "co-1"}, workspaces=[])
+        client.workspaces.build_create_payload_from_names.side_effect = lambda **kwargs: SimpleNamespace(
+            payload={"name": kwargs["workspace_name"], "meta": {"interactive_parameters": []}},
+            offering={"optional_parameters": []},
+        )
+        client.workspaces.create.return_value = {"id": "ws-1", "name": "node-1", "status": "running"}
+
+        with _patched_from_env(client):
+            provider.create_node({}, {TAG_RAY_USER_NODE_TYPE: "worker", TAG_RAY_NODE_KIND: NODE_KIND_WORKER}, 1)
+
+        assert client.workspaces.create.await_args.args[0]["meta"]["interactive_parameters"] == []
 
     def test_creates_head_node_without_a_cluster_name_tag(self):
         """Neither ``ray.autoscaler._private.commands.get_or_create_head_node``
@@ -1945,9 +1974,7 @@ class TestCreateNode:
         """
         provider = _provider()
         fake_client = _FakeClient(co={"id": "co-1"}, workspaces=[])
-        fake_client.workspaces.build_create_payload_from_names.side_effect = (
-            lambda **kwargs: SimpleNamespace(payload={"name": kwargs["workspace_name"]})
-        )
+        fake_client.workspaces.build_create_payload_from_names.side_effect = _fake_creation_plan
         fake_client.workspaces.create.side_effect = [
             {"id": "ws-1", "name": "node-1", "status": "running"},
         ]
@@ -1967,11 +1994,7 @@ class TestCreateNode:
         pending = {"id": "ws-1", "name": "node-1", "status": "pending"}
         running = {"id": "ws-1", "name": "node-1", "status": "running"}
         fake_client = _FakeClient(co={"id": "co-1"}, workspaces=[], get_by_id={})
-        fake_client.workspaces.build_create_payload_from_names.side_effect = (
-            lambda **kwargs: SimpleNamespace(
-                payload={"name": kwargs["workspace_name"], "description": kwargs["description"]}
-            )
-        )
+        fake_client.workspaces.build_create_payload_from_names.side_effect = _fake_creation_plan
         fake_client.workspaces.create.return_value = creating
         fake_client.workspaces.get = AsyncMock(side_effect=[creating, pending, running])
         tags = {
@@ -1995,11 +2018,7 @@ class TestCreateNode:
         clock = SimpleNamespace(now=0.0)
         fake_loop = SimpleNamespace(time=lambda: clock.now)
         fake_client = _FakeClient(co={"id": "co-1"}, workspaces=[], get_by_id={})
-        fake_client.workspaces.build_create_payload_from_names.side_effect = (
-            lambda **kwargs: SimpleNamespace(
-                payload={"name": kwargs["workspace_name"], "description": kwargs["description"]}
-            )
-        )
+        fake_client.workspaces.build_create_payload_from_names.side_effect = _fake_creation_plan
         fake_client.workspaces.create.return_value = creating
         fake_client.workspaces.get = AsyncMock(return_value=creating)
         tags = {
@@ -2028,9 +2047,7 @@ class TestCreateNode:
     def test_creates_requested_count_sequentially_in_one_client_session(self):
         provider = _provider()
         fake_client = _FakeClient(co={"id": "co-1"}, workspaces=[])
-        fake_client.workspaces.build_create_payload_from_names.side_effect = (
-            lambda **kwargs: SimpleNamespace(payload={"name": kwargs["workspace_name"]})
-        )
+        fake_client.workspaces.build_create_payload_from_names.side_effect = _fake_creation_plan
         fake_client.workspaces.create.side_effect = [
             {"id": "ws-1", "name": "node-1", "status": "running"},
             {"id": "ws-2", "name": "node-2", "status": "running"},
@@ -2063,9 +2080,7 @@ class TestCreateNode:
     def test_continues_after_an_api_rejection_and_returns_partial_success(self):
         provider = _provider()
         fake_client = _FakeClient(co={"id": "co-1"}, workspaces=[])
-        fake_client.workspaces.build_create_payload_from_names.side_effect = (
-            lambda **kwargs: SimpleNamespace(payload={"name": kwargs["workspace_name"]})
-        )
+        fake_client.workspaces.build_create_payload_from_names.side_effect = _fake_creation_plan
         fake_client.workspaces.create.side_effect = [
             ApiError(400, "workspaces/", {"detail": "invalid"}),
             {"id": "ws-2", "name": "node-2", "status": "running"},
@@ -2196,7 +2211,7 @@ class TestResumePausedWorkspaces:
         fake_client.workspaces.resume.side_effect = resume
         fake_client.workspaces.get = AsyncMock(side_effect=lambda workspace_id: worker.copy())
         fake_client.workspaces.build_create_payload_from_names.side_effect = (
-            lambda **kwargs: SimpleNamespace(payload={"name": kwargs["workspace_name"]})
+            _fake_creation_plan
         )
         fake_client.workspaces.create.return_value = {"id": "worker-2", "status": "running"}
 
@@ -2218,7 +2233,10 @@ class TestResumePausedWorkspaces:
             assert update.ray_start_commands == ["echo worker start"]
 
         assert set(result) == {"worker-1", "worker-2"}
-        parameters = fake_client.workspaces.build_create_payload_from_names.await_args.kwargs["optional_parameters"]
+        parameters = dict(
+            (item["key"], item["value"])
+            for item in fake_client.workspaces.create.await_args.args[0]["meta"]["interactive_parameters"]
+        )
         assert parameters["do_setup"] == "false"
         assert parameters["head_node_address"] == "10.0.0.10"
         fake_client.workspaces.resume.assert_awaited_once_with("worker-1")
@@ -2550,7 +2568,7 @@ class TestResumePausedWorkspaces:
         submitting = threading.Event()
         release = threading.Event()
         client.workspaces.build_create_payload_from_names.side_effect = (
-            lambda **kwargs: SimpleNamespace(payload={"name": kwargs["workspace_name"]})
+            _fake_creation_plan
         )
 
         async def create(payload):
@@ -2573,7 +2591,10 @@ class TestResumePausedWorkspaces:
             with pytest.raises(RuntimeError, match="another head"):
                 second.result(timeout=10)
         client.workspaces.create.assert_awaited_once()
-        parameters = client.workspaces.build_create_payload_from_names.await_args.kwargs["optional_parameters"]
+        parameters = dict(
+            (item["key"], item["value"])
+            for item in client.workspaces.create.await_args.args[0]["meta"]["interactive_parameters"]
+        )
         assert parameters["do_setup"] == "false"
         assert "head_node_address" not in parameters
 
